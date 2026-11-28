@@ -57,8 +57,71 @@ jobs:
           path: application/dist
           retention-days: 1
 
-  test:
+  test-api:
+    name: API Tests
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            application/package-lock.json
+            automation/package-lock.json
+
+      - name: Download built application
+        uses: actions/download-artifact@v7
+        with:
+          name: application-dist
+          path: application/dist
+
+      - name: Prepare application runtime and database
+        working-directory: application
+        run: |
+          cp .env.example .env
+          npm ci
+          npx prisma generate
+          npx prisma migrate deploy
+          npm run db:seed
+
+      - name: Install automation dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Start backend server
+        run: |
+          (cd application && npm run start > /tmp/api.log 2>&1) &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3001/api/products >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:3001/api/products >/dev/null || { cat /tmp/api.log; exit 1; }
+
+      - name: Run Playwright API tests
+        working-directory: automation
+        run: npx playwright test --project=api
+        env:
+          API_BASE_URL: http://localhost:3001/api/
+
+      - name: Upload API test report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: api-test-artifacts
+          path: automation/reports/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  test-ui:
+    name: UI Tests
+    needs: test-api
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -111,51 +174,42 @@ jobs:
         working-directory: automation
         run: npx playwright install-deps chromium
 
-      - name: Start built application and run Playwright tests
+      - name: Start application servers
         run: |
           set -e
           if [ -z "${E2E_USERNAME:-}" ] || [ -z "${E2E_PASSWORD:-}" ]; then
             echo "::error::E2E_USERNAME and E2E_PASSWORD secrets must be set and non-empty."
             exit 1
           fi
-
           (cd application && npm run start > /tmp/api.log 2>&1) &
-          API_PID=$!
           (cd application && npx vite preview --port 5173 --strictPort > /tmp/web.log 2>&1) &
-          WEB_PID=$!
-          trap 'kill $API_PID $WEB_PID 2>/dev/null || true' EXIT
-
           for i in $(seq 1 30); do
-            if ! kill -0 $API_PID 2>/dev/null || ! kill -0 $WEB_PID 2>/dev/null; then
-              echo "::error::Application server exited early."
-              cat /tmp/api.log /tmp/web.log || true
-              exit 1
-            fi
-            if curl -sf http://localhost:3001/api/products >/dev/null && curl -sf http://localhost:5173/ >/dev/null; then
-              break
-            fi
+            curl -sf http://localhost:3001/api/products >/dev/null && curl -sf http://localhost:5173/ >/dev/null && break
             sleep 1
           done
-
-          if ! curl -sf http://localhost:3001/api/products >/dev/null || ! curl -sf http://localhost:5173/ >/dev/null; then
-            echo "::error::Timed out waiting for application servers."
-            cat /tmp/api.log /tmp/web.log || true
-            exit 1
-          fi
-
-          cd automation
-          # Add remaining specs (e.g. navigation-and-cart.spec.ts) once migrated from Sauce Demo to QA Shop.
-          npx playwright test tests/ui/login.spec.ts tests/ui/register.spec.ts --project=chromium --project=mobile-chrome
+          curl -sf http://localhost:3001/api/products >/dev/null && curl -sf http://localhost:5173/ >/dev/null || {
+            cat /tmp/api.log /tmp/web.log; exit 1
+          }
         env:
-          UI_BASE_URL: http://localhost:5173/
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
 
-      - name: Upload Playwright report and artifacts
+      - name: Run Playwright UI tests
+        working-directory: automation
+        run: |
+          # Add remaining specs once migrated from Sauce Demo to QA Shop.
+          npx playwright test tests/ui/login.spec.ts tests/ui/register.spec.ts --project=chromium --project=mobile-chrome
+        env:
+          UI_BASE_URL: http://localhost:5173/
+          API_BASE_URL: http://localhost:3001/api/
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+
+      - name: Upload UI test report
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: playwright-artifacts
+          name: ui-test-artifacts
           path: automation/reports/
           if-no-files-found: ignore
           retention-days: 3
