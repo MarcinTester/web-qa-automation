@@ -111,7 +111,7 @@ jobs:
         working-directory: automation
         run: npx playwright install-deps chromium
 
-      - name: Start built application and run Playwright tests
+      - name: Start application servers
         run: |
           set -e
           if [ -z "${E2E_USERNAME:-}" ] || [ -z "${E2E_PASSWORD:-}" ]; then
@@ -143,13 +143,28 @@ jobs:
             exit 1
           fi
 
-          cd automation
-          # Add remaining specs (e.g. navigation-and-cart.spec.ts) once migrated from Sauce Demo to QA Shop.
+          echo "API_PID=$API_PID" >> $GITHUB_ENV
+          echo "WEB_PID=$WEB_PID" >> $GITHUB_ENV
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+
+      - name: Run Playwright UI tests
+        working-directory: automation
+        run: |
+          # Add remaining specs once migrated from Sauce Demo to QA Shop.
           npx playwright test tests/ui/login.spec.ts tests/ui/register.spec.ts --project=chromium --project=mobile-chrome
         env:
           UI_BASE_URL: http://localhost:5173/
+          API_BASE_URL: http://localhost:3001/api/
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+
+      - name: Run Playwright API tests
+        working-directory: automation
+        run: npx playwright test --project=api
+        env:
+          API_BASE_URL: http://localhost:3001/api/
 
       - name: Upload Playwright report and artifacts
         if: always()
