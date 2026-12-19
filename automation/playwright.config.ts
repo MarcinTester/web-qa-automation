@@ -20,10 +20,10 @@ export default defineConfig({
     video: 'retain-on-failure'
   },
   projects: [
-    { name: 'chromium', testIgnore: /tests\\api\\/, use: { ...devices['Desktop Chrome'] } },
-    { name: 'firefox', testIgnore: /tests\\api\\/, use: { ...devices['Desktop Firefox'] } },
-    { name: 'webkit', testIgnore: /tests\\api\\/, use: { ...devices['Desktop Safari'] } },
-    { name: 'mobile-chrome', testIgnore: /tests\\api\\/, use: { ...devices['Pixel 5'] } },
+    { name: 'chromium', testIgnore: /tests[\\/]api[\\/]/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', testIgnore: /tests[\\/]api[\\/]/, use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', testIgnore: /tests[\\/]api[\\/]/, use: { ...devices['Desktop Safari'] } },
+    { name: 'mobile-chrome', testIgnore: /tests[\\/]api[\\/]/, use: { ...devices['Pixel 5'] } },
     { name: 'api', testMatch: '**/api/**/*.spec.ts' }
   ]
 });
