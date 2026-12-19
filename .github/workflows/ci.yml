@@ -125,7 +125,7 @@ jobs:
 
   test-ui:
     name: UI Tests
-    needs: build
+    needs: test-api
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
