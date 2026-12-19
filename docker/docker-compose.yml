@@ -1,0 +1,118 @@
+
+name: qa-shop
+
+# Shared application image
+x-app-image: &app-image
+  image: qa-shop-app:ci
+
+# Shared application environment
+x-app-env: &app-env
+  DATABASE_URL: file:/data/qa-shop.db
+  HOST: 0.0.0.0
+  PORT: 3001
+
+services:
+
+  # Build the application image once
+  db-init:
+    <<: *app-image
+    build:
+      context: ..
+      dockerfile: application/Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/
+    command:
+      - sh
+      - -c
+      - |
+        npx prisma migrate deploy &&
+        npm run db:seed
+    working_dir: /app
+    env_file:
+      - ../application/.env.example
+    environment:
+      <<: *app-env
+    volumes:
+      - sqlite_data:/data
+
+  # Backend API
+  api:
+    <<: *app-image
+    command: ["npm", "run", "start"]
+    working_dir: /app
+    env_file:
+      - ../application/.env.example
+    environment:
+      <<: *app-env
+    volumes:
+      - sqlite_data:/data
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/products').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  # Frontend
+  web:
+    <<: *app-image
+    command:
+      - npx
+      - vite
+      - preview
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5173"
+      - --strictPort
+    working_dir: /app
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "5173:5173"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Playwright automation
+  playwright:
+    image: qa-shop-playwright:ci
+    build:
+      context: ..
+      dockerfile: automation/Dockerfile
+      args:
+        PLAYWRIGHT_VERSION: 1.65.1
+    working_dir: /work
+    environment:
+      UI_BASE_URL: http://web:5173/
+      API_BASE_URL: http://api:3001/api/
+      E2E_USERNAME: ${E2E_USERNAME:-}
+      E2E_PASSWORD: ${E2E_PASSWORD:-}
+    volumes:
+      - ../automation/reports:/work/reports
+      - ../automation/test-results:/work/test-results
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+volumes:
+  sqlite_data:

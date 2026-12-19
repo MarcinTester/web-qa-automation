@@ -1,0 +1,14 @@
+.git
+.github
+
+**/node_modules
+**/dist
+**/reports
+**/test-results
+**/playwright-report
+
+**/.env
+**/*.db
+**/*.sqlite
+
+npm-debug.log

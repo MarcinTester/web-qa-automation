@@ -1,3 +1,4 @@
+
 name: CI Build and Playwright Tests
 
 on:
@@ -15,7 +16,13 @@ permissions:
   contents: read
 
 jobs:
+
+  # --------------------------------
+  # BUILD AND STATIC CHECKS
+  # --------------------------------
+
   build:
+    name: Build and Static Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -36,92 +43,89 @@ jobs:
         working-directory: application
         run: npm ci
 
-      - name: Generate Prisma client, lint, and build application
+      - name: Generate Prisma client and build
         working-directory: application
         run: |
           npx prisma generate
           npm run lint
           npm run build
 
-      - name: Install automation dependencies and run static checks
+      - name: Install automation dependencies
+        working-directory: automation
+        run: npm ci
+
+      - name: Run automation static checks
         working-directory: automation
         run: |
-          npm ci
           npm run typecheck
           npm run lint
 
-      - name: Upload built application
-        uses: actions/upload-artifact@v6
-        with:
-          name: application-dist
-          path: application/dist
-          retention-days: 1
+  # --------------------------------
+  # API TESTS
+  # --------------------------------
 
   test-api:
     name: API Tests
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            application/package-lock.json
-            automation/package-lock.json
+      - name: Validate Docker Compose
+        run: docker compose version
 
-      - name: Download built application
-        uses: actions/download-artifact@v7
-        with:
-          name: application-dist
-          path: application/dist
-
-      - name: Prepare application runtime and database
-        working-directory: application
+      - name: Build Docker images
         run: |
-          cp .env.example .env
-          npm ci
-          npx prisma generate
-          npx prisma migrate deploy
-          npm run db:seed
+          docker compose -f docker/docker-compose.yml build api playwright
 
-      - name: Install automation dependencies
-        working-directory: automation
-        run: npm ci
-
-      - name: Start backend server
+      - name: Start API environment
         run: |
-          (cd application && npm run start > /tmp/api.log 2>&1) &
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:3001/api/products >/dev/null && break
-            sleep 1
-          done
-          curl -sf http://localhost:3001/api/products >/dev/null || { cat /tmp/api.log; exit 1; }
+          docker compose -f docker/docker-compose.yml up \
+            -d --wait --wait-timeout 120 api
 
       - name: Run Playwright API tests
-        working-directory: automation
-        run: npx playwright test --project=api
+        run: |
+          docker compose -f docker/docker-compose.yml run \
+            --rm --no-deps playwright \
+            npx playwright test --project=api
         env:
-          API_BASE_URL: http://localhost:3001/api/
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
 
-      - name: Upload API test report
+      - name: Collect Docker logs
+        if: always()
+        run: |
+          docker compose -f docker/docker-compose.yml logs \
+            --no-color > /tmp/api-docker.log 2>&1 || true
+
+      - name: Upload API test artifacts
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: api-test-artifacts
-          path: automation/reports/
+          path: |
+            automation/reports/
+            automation/test-results/
+            /tmp/api-docker.log
           if-no-files-found: ignore
           retention-days: 3
 
+      - name: Stop Docker environment
+        if: always()
+        run: |
+          docker compose -f docker/docker-compose.yml down \
+            --volumes --remove-orphans
+
+  # --------------------------------
+  # UI TESTS
+  # --------------------------------
+
   test-ui:
     name: UI Tests
-    needs: test-api
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -129,87 +133,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            application/package-lock.json
-            automation/package-lock.json
-
-      - name: Download built application
-        uses: actions/download-artifact@v7
-        with:
-          name: application-dist
-          path: application/dist
-
-      - name: Prepare application runtime and database
-        working-directory: application
+      - name: Validate E2E credentials
         run: |
-          cp .env.example .env
-          npm ci
-          npx prisma generate
-          npx prisma migrate deploy
-          npm run db:seed
-
-      - name: Install automation dependencies
-        working-directory: automation
-        run: npm ci
-
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('automation/package-lock.json') }}
-
-      - name: Install Playwright Chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        working-directory: automation
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Playwright Chromium OS dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        working-directory: automation
-        run: npx playwright install-deps chromium
-
-      - name: Start application servers
-        run: |
-          set -e
-          if [ -z "${E2E_USERNAME:-}" ] || [ -z "${E2E_PASSWORD:-}" ]; then
-            echo "::error::E2E_USERNAME and E2E_PASSWORD secrets must be set and non-empty."
+          if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
+            echo "::error::E2E credentials are missing."
             exit 1
           fi
-          (cd application && npm run start > /tmp/api.log 2>&1) &
-          (cd application && npx vite preview --port 5173 --strictPort > /tmp/web.log 2>&1) &
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:3001/api/products >/dev/null && curl -sf http://localhost:5173/ >/dev/null && break
-            sleep 1
-          done
-          curl -sf http://localhost:3001/api/products >/dev/null && curl -sf http://localhost:5173/ >/dev/null || {
-            cat /tmp/api.log /tmp/web.log; exit 1
-          }
         env:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+
+      - name: Build Docker images
+        run: |
+          docker compose -f docker/docker-compose.yml build api web playwright
+
+      - name: Start application environment
+        run: |
+          docker compose -f docker/docker-compose.yml up \
+            -d --wait --wait-timeout 120 api web
 
       - name: Run Playwright UI tests
-        working-directory: automation
         run: |
-          # Add remaining specs once migrated from Sauce Demo to QA Shop.
-          npx playwright test tests/ui/login.spec.ts tests/ui/register.spec.ts --project=chromium --project=mobile-chrome
+          docker compose -f docker/docker-compose.yml run \
+            --rm --no-deps playwright \
+            npx playwright test \
+            tests/ui/login.spec.ts \
+            tests/ui/register.spec.ts \
+            --project=chromium \
+            --project=mobile-chrome
         env:
-          UI_BASE_URL: http://localhost:5173/
-          API_BASE_URL: http://localhost:3001/api/
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
 
-      - name: Upload UI test report
+      - name: Collect Docker logs
+        if: always()
+        run: |
+          docker compose -f docker/docker-compose.yml logs \
+            --no-color > /tmp/ui-docker.log 2>&1 || true
+
+      - name: Upload UI test artifacts
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: ui-test-artifacts
-          path: automation/reports/
+          path: |
+            automation/reports/
+            automation/test-results/
+            /tmp/ui-docker.log
           if-no-files-found: ignore
           retention-days: 3
+
+      - name: Stop Docker environment
+        if: always()
+        run: |
+          docker compose -f docker/docker-compose.yml down \
+            --volumes --remove-orphans
