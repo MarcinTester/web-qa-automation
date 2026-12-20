@@ -10,12 +10,17 @@ test('GET /api/products returns a list of products', async ({ apiClient }) => {
 });
 
 test('GET /api/products returns a specific product', async ({ apiClient }) => {
-  const response = await apiClient.get('products/cmx2cm0mc0005mb347mf88pt8');
+  const listResponse = await apiClient.get('products');
+  await apiClient.expectStatus(listResponse, 200);
+  const listBody = await listResponse.json();
+  const firstProduct = listBody.data.items[0];
+  expect(firstProduct?.id).toBeTruthy();
+
+  const response = await apiClient.get(`products/${firstProduct.id}`);
   await apiClient.expectStatus(response, 200);
   const body = await response.json();
-  await console.log(body);
-  await console.log(body.data.id);
-  expect(body.data.id).toBe('cmx2cm0mc0005mb347mf88pt8');
+  expect(body.data.id).toBe(firstProduct.id);
+  expect(body.data.name).toBe(firstProduct.name);
 });
 
 test('POST /api/auth/login login to app', async ({ apiClient }) => {
