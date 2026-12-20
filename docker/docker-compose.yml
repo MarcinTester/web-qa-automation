@@ -75,6 +75,8 @@ services:
       - "5173"
       - --strictPort
     working_dir: /app
+    environment:
+      API_PROXY_TARGET: http://api:3001
     depends_on:
       api:
         condition: service_healthy
