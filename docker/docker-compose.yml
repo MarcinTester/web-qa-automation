@@ -20,7 +20,7 @@ services:
       context: ..
       dockerfile: application/Dockerfile
       args:
-        VITE_API_BASE_URL: /api/
+        VITE_API_URL: /api
     command:
       - sh
       - -c
