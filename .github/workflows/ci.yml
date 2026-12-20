@@ -95,6 +95,13 @@ jobs:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
 
+      - name: Publish API test summary
+        if: always()
+        run: |
+          if [ -f automation/reports/summary.md ]; then
+            cat automation/reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Collect Docker logs
         if: always()
         run: |
@@ -164,6 +171,13 @@ jobs:
         env:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+
+      - name: Publish UI test summary
+        if: always()
+        run: |
+          if [ -f automation/reports/summary.md ]; then
+            cat automation/reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Collect Docker logs
         if: always()
