@@ -11,7 +11,11 @@ export default defineConfig({
   workers: process.env.CI ? 2 : undefined,
   timeout: 30_000,
   expect: { timeout: 5_000 },
-  reporter: [['html', { outputFolder: 'reports/html', open: 'never' }], ['list']],
+  reporter: [
+    ['html', { outputFolder: 'reports/html', open: 'never' }],
+    ['list'],
+    ['./utils/table-summary.reporter.ts']
+  ],
   outputDir: 'reports/test-results',
   use: {
     baseURL: testConfig.uiBaseUrl,
